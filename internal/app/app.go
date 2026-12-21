@@ -378,6 +378,12 @@ func (a *App) readLoop(
 			case "docker:container:create", "docker:container:start", "docker:container:stop", "docker:container:restart", "docker:container:remove":
 				a.handleDockerCommand(client, msg)
 
+			case "docker:registry:login":
+				a.handleRegistryLogin(client, msg)
+
+			case "docker:image:pull":
+				a.handleImagePull(client, msg)
+
 			default:
 				log.Printf("Unknown message type: %s", msg.Type)
 			}
@@ -431,6 +437,44 @@ func (a *App) sendDockerError(client *websocket.Client, msg protocol.Message, er
 		Type: "docker:container:error", RequestID: msg.RequestID,
 		Payload: mustJSON(map[string]any{"container_id": dockerContainerID(msg.Payload), "error": err.Error()}),
 	})
+}
+
+func (a *App) handleRegistryLogin(client *websocket.Client, msg protocol.Message) {
+	var payload struct {
+		RegistryID int    `json:"registry_id"`
+		Registry   string `json:"registry"`
+		Username   string `json:"username"`
+		Token      string `json:"token"`
+	}
+	if err := protocol.Decode(msg.Payload, &payload); err != nil {
+		return
+	}
+	err := docker.RegistryLogin(payload.Registry, payload.Username, payload.Token)
+	typ := "docker:registry:login:result"
+	result := map[string]any{"registry_id": payload.RegistryID, "success": err == nil}
+	if err != nil {
+		typ = "docker:registry:login:error"
+		result["error"] = err.Error()
+	}
+	_ = client.Send(protocol.Message{Type: typ, RequestID: msg.RequestID, Payload: mustJSON(result)})
+}
+
+func (a *App) handleImagePull(client *websocket.Client, msg protocol.Message) {
+	var payload struct {
+		ImageID int    `json:"image_id"`
+		Image   string `json:"image"`
+	}
+	if err := protocol.Decode(msg.Payload, &payload); err != nil {
+		return
+	}
+	err := docker.PullImage(payload.Image)
+	typ := "docker:image:pull:result"
+	result := map[string]any{"image_id": payload.ImageID, "image": payload.Image, "status": "downloaded"}
+	if err != nil {
+		typ = "docker:image:pull:error"
+		result["error"] = err.Error()
+	}
+	_ = client.Send(protocol.Message{Type: typ, RequestID: msg.RequestID, Payload: mustJSON(result)})
 }
 
 func dockerContainerID(data []byte) int {

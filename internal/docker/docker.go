@@ -162,6 +162,25 @@ func inspectContainer(name string) (Container, error) {
 	return Container{ID: raw.ID, Name: strings.TrimPrefix(raw.Name, "/"), Image: raw.Config.Image, Status: raw.State.Status, State: raw.State.Status}, nil
 }
 
+func RegistryLogin(registry, username, token string) error {
+	cmd := exec.Command("docker", "login", registry, "--username", username, "--password-stdin")
+	cmd.Stdin = strings.NewReader(token)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("docker login failed: %s", strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func PullImage(image string) error {
+	cmd := exec.Command("docker", "pull", image)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("docker pull failed: %s", strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
 func GetContainers(projectDir string) ([]Container, error) {
 	cmd := exec.Command(
 		"docker",
