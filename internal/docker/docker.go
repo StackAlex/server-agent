@@ -5,7 +5,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 type Container struct {
@@ -14,6 +20,134 @@ type Container struct {
 	Image  string `json:"image"`
 	Status string `json:"status"`
 	State  string `json:"state"`
+}
+
+type CreateRequest struct {
+	ContainerID   int               `json:"container_id"`
+	Name          string            `json:"name"`
+	Image         string            `json:"image"`
+	ProjectPath   string            `json:"project_path"`
+	Environment   map[string]string `json:"environment"`
+	Ports         []string          `json:"ports"`
+	Volumes       []string          `json:"volumes"`
+	RestartPolicy string            `json:"restart_policy"`
+}
+
+var safeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
+func projectDirectory(baseDir, projectPath string) (string, error) {
+	if !safeName.MatchString(projectPath) {
+		return "", fmt.Errorf("invalid project path")
+	}
+
+	base, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, projectPath)
+	resolved, err := filepath.Abs(dir)
+	if err != nil || filepath.Dir(resolved) != base {
+		return "", fmt.Errorf("project path escapes docker project directory")
+	}
+	return resolved, nil
+}
+
+func CreateContainer(baseDir string, req CreateRequest) (Container, error) {
+	if !safeName.MatchString(req.Name) || req.Image == "" {
+		return Container{}, fmt.Errorf("invalid container name or image")
+	}
+	dir, err := projectDirectory(baseDir, req.ProjectPath)
+	if err != nil {
+		return Container{}, err
+	}
+	if err := os.MkdirAll(dir, 0750); err != nil {
+		return Container{}, fmt.Errorf("create project directory: %w", err)
+	}
+
+	service := map[string]any{
+		"image": req.Image, "container_name": req.Name,
+		"restart": req.RestartPolicy, "environment": req.Environment,
+	}
+	if len(req.Ports) > 0 {
+		service["ports"] = req.Ports
+	}
+	if len(req.Volumes) > 0 {
+		service["volumes"] = req.Volumes
+	}
+	compose := map[string]any{"services": map[string]any{req.Name: service}}
+	data, err := yaml.Marshal(compose)
+	if err != nil {
+		return Container{}, fmt.Errorf("encode compose file: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), data, 0600); err != nil {
+		return Container{}, fmt.Errorf("write compose file: %w", err)
+	}
+
+	if err := composeCommand(dir, "up", "-d").Run(); err != nil {
+		return Container{}, fmt.Errorf("docker compose up: %w", err)
+	}
+	return inspectContainer(req.Name)
+}
+
+func StartContainer(baseDir, projectPath string) error {
+	dir, err := projectDirectory(baseDir, projectPath)
+	if err != nil {
+		return err
+	}
+	return composeCommand(dir, "start").Run()
+}
+
+func StopContainer(baseDir, projectPath string) error {
+	dir, err := projectDirectory(baseDir, projectPath)
+	if err != nil {
+		return err
+	}
+	return composeCommand(dir, "stop").Run()
+}
+
+func RestartContainer(baseDir, projectPath string) error {
+	dir, err := projectDirectory(baseDir, projectPath)
+	if err != nil {
+		return err
+	}
+	return composeCommand(dir, "restart").Run()
+}
+
+func RemoveContainer(baseDir, projectPath string) error {
+	dir, err := projectDirectory(baseDir, projectPath)
+	if err != nil {
+		return err
+	}
+	if err := composeCommand(dir, "down", "--remove-orphans").Run(); err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
+func composeCommand(dir string, args ...string) *exec.Cmd {
+	return exec.Command("docker", append([]string{"compose", "-f", filepath.Join(dir, "docker-compose.yml")}, args...)...)
+}
+
+func inspectContainer(name string) (Container, error) {
+	output, err := exec.Command("docker", "inspect", "--format", "{{json .}}", name).Output()
+	if err != nil {
+		return Container{}, fmt.Errorf("docker inspect: %w", err)
+	}
+	var raw struct {
+		ID     string `json:"Id"`
+		Name   string `json:"Name"`
+		Config struct {
+			Image string `json:"Image"`
+		} `json:"Config"`
+		State struct {
+			Status  string `json:"Status"`
+			Running bool   `json:"Running"`
+		} `json:"State"`
+	}
+	if err := json.Unmarshal(output, &raw); err != nil {
+		return Container{}, err
+	}
+	return Container{ID: raw.ID, Name: strings.TrimPrefix(raw.Name, "/"), Image: raw.Config.Image, Status: raw.State.Status, State: raw.State.Status}, nil
 }
 
 func GetContainers(projectDir string) ([]Container, error) {

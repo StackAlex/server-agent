@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"server-agent/internal/agent"
@@ -373,11 +374,70 @@ func (a *App) readLoop(
 					)
 				}
 
+			case "docker:container:create", "docker:container:start", "docker:container:stop", "docker:container:restart", "docker:container:remove":
+				a.handleDockerCommand(client, msg)
+
 			default:
 				log.Printf("Unknown message type: %s", msg.Type)
 			}
 		}
 	}
+}
+
+func (a *App) handleDockerCommand(client *websocket.Client, msg protocol.Message) {
+	var payload struct {
+		docker.CreateRequest
+	}
+	if err := protocol.Decode(msg.Payload, &payload); err != nil {
+		a.sendDockerError(client, msg, err)
+		return
+	}
+
+	var err error
+	var container docker.Container
+	switch msg.Type {
+	case "docker:container:create":
+		container, err = docker.CreateContainer(a.Config.Docker.ProjectDir, payload.CreateRequest)
+	case "docker:container:start":
+		err = docker.StartContainer(a.Config.Docker.ProjectDir, payload.CreateRequest.ProjectPath)
+	case "docker:container:stop":
+		err = docker.StopContainer(a.Config.Docker.ProjectDir, payload.CreateRequest.ProjectPath)
+	case "docker:container:restart":
+		err = docker.RestartContainer(a.Config.Docker.ProjectDir, payload.CreateRequest.ProjectPath)
+	case "docker:container:remove":
+		err = docker.RemoveContainer(a.Config.Docker.ProjectDir, payload.CreateRequest.ProjectPath)
+	}
+	if err != nil {
+		a.sendDockerError(client, msg, err)
+		return
+	}
+
+	response := map[string]any{
+		"container_id": payload.ContainerID,
+		"status":       "success",
+		"action":       strings.TrimPrefix(msg.Type, "docker:container:"),
+	}
+	if msg.Type == "docker:container:create" {
+		response["docker_id"] = container.ID
+		response["state"] = container.State
+		response["status"] = container.Status
+	}
+	_ = client.Send(protocol.Message{Type: "docker:container:result", RequestID: msg.RequestID, Payload: mustJSON(response)})
+}
+
+func (a *App) sendDockerError(client *websocket.Client, msg protocol.Message, err error) {
+	_ = client.Send(protocol.Message{
+		Type: "docker:container:error", RequestID: msg.RequestID,
+		Payload: mustJSON(map[string]any{"container_id": dockerContainerID(msg.Payload), "error": err.Error()}),
+	})
+}
+
+func dockerContainerID(data []byte) int {
+	var payload struct {
+		ContainerID int `json:"container_id"`
+	}
+	_ = protocol.Decode(data, &payload)
+	return payload.ContainerID
 }
 func mustJSON(v any) []byte {
 	data, err := json.Marshal(v)
