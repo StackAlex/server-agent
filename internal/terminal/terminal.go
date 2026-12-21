@@ -25,7 +25,7 @@ func New(cols, rows int, containerName string, mode string) (*Terminal, error) {
 			return nil, fmt.Errorf("invalid container name")
 		}
 		if mode == "logs" {
-			cmd = exec.Command("docker", "logs", "--tail", "200", "--follow", containerName)
+			cmd = exec.Command("docker", "logs", "--tail", "all", "--follow", containerName)
 		} else {
 			cmd = exec.Command("docker", "exec", "-i", containerName, "/bin/sh")
 		}
