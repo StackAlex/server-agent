@@ -33,6 +33,7 @@ type CreateRequest struct {
 	RestartPolicy string            `json:"restart_policy"`
 	UseProxy      bool              `json:"use_proxy"`
 	ProxyURL      string            `json:"proxy_url"`
+	ComposeYAML   string            `json:"compose_yaml"`
 }
 
 var safeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
@@ -66,6 +67,16 @@ func CreateContainer(baseDir string, req CreateRequest) (Container, error) {
 		return Container{}, fmt.Errorf("create project directory: %w", err)
 	}
 
+	if strings.TrimSpace(req.ComposeYAML) != "" {
+		if err := writeComposeProject(dir, req.ComposeYAML, req.Environment); err != nil {
+			return Container{}, err
+		}
+		if err := runCompose(dir, "up", "-d"); err != nil {
+			return Container{}, err
+		}
+		return inspectProjectContainer(dir, req.Name)
+	}
+
 	environment := req.Environment
 	if environment == nil {
 		environment = map[string]string{}
@@ -97,6 +108,50 @@ func CreateContainer(baseDir string, req CreateRequest) (Container, error) {
 		return Container{}, err
 	}
 	return inspectContainer(req.Name)
+}
+
+// writeComposeProject stores a Compose file supplied by the dashboard. The
+// environment editor is written to the standard .env file so ${VARIABLE}
+// references in the pasted Compose YAML work as expected.
+func writeComposeProject(dir, composeYAML string, environment map[string]string) error {
+	var document map[string]any
+	if err := yaml.Unmarshal([]byte(composeYAML), &document); err != nil {
+		return fmt.Errorf("invalid docker compose YAML: %w", err)
+	}
+	services, ok := document["services"].(map[string]any)
+	if !ok || len(services) == 0 {
+		return fmt.Errorf("invalid docker compose YAML: services must be a non-empty map")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte(composeYAML), 0600); err != nil {
+		return fmt.Errorf("write docker-compose.yml: %w", err)
+	}
+	if len(environment) > 0 {
+		var lines []string
+		for key, value := range environment {
+			lines = append(lines, key+"="+value)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
+			return fmt.Errorf("write compose environment: %w", err)
+		}
+	}
+	return nil
+}
+
+func inspectProjectContainer(dir, preferredName string) (Container, error) {
+	if preferredName != "" {
+		if container, err := inspectContainer(preferredName); err == nil {
+			return container, nil
+		}
+	}
+	output, err := composeCommand(dir, "ps", "-q").Output()
+	if err != nil {
+		return Container{}, fmt.Errorf("docker compose ps: %w", err)
+	}
+	ids := strings.Fields(string(output))
+	if len(ids) == 0 {
+		return Container{}, fmt.Errorf("docker compose started no containers")
+	}
+	return inspectContainer(ids[0])
 }
 
 func StartContainer(baseDir, projectPath string) error {
