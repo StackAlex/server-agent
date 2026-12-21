@@ -31,6 +31,8 @@ type CreateRequest struct {
 	Ports         []string          `json:"ports"`
 	Volumes       []string          `json:"volumes"`
 	RestartPolicy string            `json:"restart_policy"`
+	UseProxy      bool              `json:"use_proxy"`
+	ProxyURL      string            `json:"proxy_url"`
 }
 
 var safeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
@@ -64,9 +66,17 @@ func CreateContainer(baseDir string, req CreateRequest) (Container, error) {
 		return Container{}, fmt.Errorf("create project directory: %w", err)
 	}
 
+	environment := req.Environment
+	if environment == nil {
+		environment = map[string]string{}
+	}
 	service := map[string]any{
 		"image": req.Image, "container_name": req.Name,
-		"restart": req.RestartPolicy, "environment": req.Environment,
+		"restart": req.RestartPolicy, "environment": environment,
+	}
+	if req.UseProxy && req.ProxyURL != "" {
+		environment["HTTP_PROXY"] = req.ProxyURL
+		environment["HTTPS_PROXY"] = req.ProxyURL
 	}
 	if len(req.Ports) > 0 {
 		service["ports"] = req.Ports
