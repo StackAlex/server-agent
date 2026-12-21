@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"sync"
 
 	"github.com/google/uuid"
@@ -17,17 +18,19 @@ type Terminal struct {
 	writeMu sync.Mutex
 }
 
-func New(cols, rows int) (*Terminal, error) {
-	cmd := exec.Command("/bin/bash", "-l")
+func New(cols, rows int, containerName string) (*Terminal, error) {
+	var cmd *exec.Cmd
+	if containerName != "" {
+		if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`).MatchString(containerName) {
+			return nil, fmt.Errorf("invalid container name")
+		}
+		cmd = exec.Command("docker", "exec", "-i", containerName, "/bin/sh")
+	} else {
+		cmd = exec.Command("/bin/bash", "-l")
+		cmd.Dir = "/home/webadmin"
+	}
 
-	// Запускаем терминал из домашней директории пользователя
-	cmd.Dir = "/home/webadmin"
-
-	cmd.Env = append(
-		os.Environ(),
-		"TERM=xterm-256color",
-		"COLORTERM=truecolor",
-	)
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor")
 
 	ptmx, err := Start(cmd)
 	if err != nil {

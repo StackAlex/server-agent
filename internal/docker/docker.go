@@ -83,8 +83,8 @@ func CreateContainer(baseDir string, req CreateRequest) (Container, error) {
 		return Container{}, fmt.Errorf("write compose file: %w", err)
 	}
 
-	if err := composeCommand(dir, "up", "-d").Run(); err != nil {
-		return Container{}, fmt.Errorf("docker compose up: %w", err)
+	if err := runCompose(dir, "up", "-d"); err != nil {
+		return Container{}, err
 	}
 	return inspectContainer(req.Name)
 }
@@ -94,7 +94,7 @@ func StartContainer(baseDir, projectPath string) error {
 	if err != nil {
 		return err
 	}
-	return composeCommand(dir, "start").Run()
+	return runCompose(dir, "start")
 }
 
 func StopContainer(baseDir, projectPath string) error {
@@ -102,7 +102,7 @@ func StopContainer(baseDir, projectPath string) error {
 	if err != nil {
 		return err
 	}
-	return composeCommand(dir, "stop").Run()
+	return runCompose(dir, "stop")
 }
 
 func RestartContainer(baseDir, projectPath string) error {
@@ -110,7 +110,7 @@ func RestartContainer(baseDir, projectPath string) error {
 	if err != nil {
 		return err
 	}
-	return composeCommand(dir, "restart").Run()
+	return runCompose(dir, "restart")
 }
 
 func RemoveContainer(baseDir, projectPath string) error {
@@ -118,7 +118,7 @@ func RemoveContainer(baseDir, projectPath string) error {
 	if err != nil {
 		return err
 	}
-	if err := composeCommand(dir, "down", "--remove-orphans").Run(); err != nil {
+	if err := runCompose(dir, "down", "--remove-orphans"); err != nil {
 		return err
 	}
 	return os.RemoveAll(dir)
@@ -126,6 +126,18 @@ func RemoveContainer(baseDir, projectPath string) error {
 
 func composeCommand(dir string, args ...string) *exec.Cmd {
 	return exec.Command("docker", append([]string{"compose", "-f", filepath.Join(dir, "docker-compose.yml")}, args...)...)
+}
+
+func runCompose(dir string, args ...string) error {
+	output, err := composeCommand(dir, args...).CombinedOutput()
+	if err != nil {
+		message := strings.TrimSpace(string(output))
+		if message == "" {
+			return fmt.Errorf("docker compose %s: %w", strings.Join(args, " "), err)
+		}
+		return fmt.Errorf("docker compose %s: %s", strings.Join(args, " "), message)
+	}
+	return nil
 }
 
 func inspectContainer(name string) (Container, error) {

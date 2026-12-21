@@ -1,8 +1,9 @@
 package protocol
 
 type TerminalOpenPayload struct {
-	Cols int `json:"cols"`
-	Rows int `json:"rows"`
+	Cols          int    `json:"cols"`
+	Rows          int    `json:"rows"`
+	ContainerName string `json:"container_name,omitempty"`
 }
 
 type TerminalInputPayload struct {

@@ -273,6 +273,7 @@ func (a *App) readLoop(
 					msg.RequestID,
 					payload.Cols,
 					payload.Rows,
+					payload.ContainerName,
 				); err != nil {
 					log.Printf("terminal open failed: %v", err)
 				}
