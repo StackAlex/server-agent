@@ -274,6 +274,7 @@ func (a *App) readLoop(
 					payload.Cols,
 					payload.Rows,
 					payload.ContainerName,
+					payload.Mode,
 				); err != nil {
 					log.Printf("terminal open failed: %v", err)
 				}

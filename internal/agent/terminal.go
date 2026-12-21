@@ -27,11 +27,12 @@ func (m *TerminalManager) Open(
 	cols int,
 	rows int,
 	containerName string,
+	mode string,
 ) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	t, err := terminal.New(cols, rows, containerName)
+	t, err := terminal.New(cols, rows, containerName, mode)
 	if err != nil {
 		return err
 	}

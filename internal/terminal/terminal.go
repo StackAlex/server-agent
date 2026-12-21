@@ -18,13 +18,17 @@ type Terminal struct {
 	writeMu sync.Mutex
 }
 
-func New(cols, rows int, containerName string) (*Terminal, error) {
+func New(cols, rows int, containerName string, mode string) (*Terminal, error) {
 	var cmd *exec.Cmd
 	if containerName != "" {
 		if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`).MatchString(containerName) {
 			return nil, fmt.Errorf("invalid container name")
 		}
-		cmd = exec.Command("docker", "exec", "-i", containerName, "/bin/sh")
+		if mode == "logs" {
+			cmd = exec.Command("docker", "logs", "--tail", "200", "--follow", containerName)
+		} else {
+			cmd = exec.Command("docker", "exec", "-i", containerName, "/bin/sh")
+		}
 	} else {
 		cmd = exec.Command("/bin/bash", "-l")
 		cmd.Dir = "/home/webadmin"

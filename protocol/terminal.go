@@ -4,6 +4,7 @@ type TerminalOpenPayload struct {
 	Cols          int    `json:"cols"`
 	Rows          int    `json:"rows"`
 	ContainerName string `json:"container_name,omitempty"`
+	Mode          string `json:"mode,omitempty"`
 }
 
 type TerminalInputPayload struct {
