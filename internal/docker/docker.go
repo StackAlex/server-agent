@@ -68,7 +68,7 @@ func CreateContainer(baseDir string, req CreateRequest) (Container, error) {
 	}
 
 	if strings.TrimSpace(req.ComposeYAML) != "" {
-		if err := writeComposeProject(dir, req.ComposeYAML, req.Environment); err != nil {
+		if err := writeComposeProject(dir, req.ComposeYAML, req.Environment, req.UseProxy, req.ProxyURL); err != nil {
 			return Container{}, err
 		}
 		if err := runCompose(dir, "up", "-d"); err != nil {
@@ -113,7 +113,7 @@ func CreateContainer(baseDir string, req CreateRequest) (Container, error) {
 // writeComposeProject stores a Compose file supplied by the dashboard. The
 // environment editor is written to the standard .env file so ${VARIABLE}
 // references in the pasted Compose YAML work as expected.
-func writeComposeProject(dir, composeYAML string, environment map[string]string) error {
+func writeComposeProject(dir, composeYAML string, environment map[string]string, useProxy bool, proxyURL string) error {
 	var document map[string]any
 	if err := yaml.Unmarshal([]byte(composeYAML), &document); err != nil {
 		return fmt.Errorf("invalid docker compose YAML: %w", err)
@@ -122,7 +122,39 @@ func writeComposeProject(dir, composeYAML string, environment map[string]string)
 	if !ok || len(services) == 0 {
 		return fmt.Errorf("invalid docker compose YAML: services must be a non-empty map")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte(composeYAML), 0600); err != nil {
+	if useProxy && strings.TrimSpace(proxyURL) != "" {
+		for _, rawService := range services {
+			service, ok := rawService.(map[string]any)
+			if !ok {
+				continue
+			}
+			envValues := map[string]any{}
+			switch current := service["environment"].(type) {
+			case map[string]any:
+				for key, value := range current {
+					envValues[key] = value
+				}
+			case []any:
+				for _, item := range current {
+					if value, ok := item.(string); ok {
+						parts := strings.SplitN(value, "=", 2)
+						if len(parts) == 2 {
+							envValues[parts[0]] = parts[1]
+						}
+					}
+				}
+			}
+			envValues["HTTP_PROXY"] = proxyURL
+			envValues["HTTPS_PROXY"] = proxyURL
+			envValues["ALL_PROXY"] = proxyURL
+			service["environment"] = envValues
+		}
+	}
+	composeData, err := yaml.Marshal(document)
+	if err != nil {
+		return fmt.Errorf("encode docker compose YAML: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), composeData, 0600); err != nil {
 		return fmt.Errorf("write docker-compose.yml: %w", err)
 	}
 	if len(environment) > 0 {
